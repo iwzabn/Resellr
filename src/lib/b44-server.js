@@ -24,7 +24,7 @@ const TTL_MS = 20_000;
 const MAX_ENTRIES = 500;
 const cache = new Map();
 const withCache = (call) => (op, entity, args = {}) => {
-  if (op !== "list" && op !== "filter" && op !== "count" && op !== "get") {
+  if (op !== "list" && op !== "filter" && op !== "count" && op !== "get" && op !== "aggregate") {
     cache.clear();
     return call(op, entity, args);
   }
@@ -38,6 +38,50 @@ const withCache = (call) => (op, entity, args = {}) => {
   return promise;
 };
 
+// AI: replaces Base44's Core.InvokeLLM. Any OpenAI-compatible chat API: set OPENAI_API_KEY (and optionally
+// OPENAI_BASE_URL, OPENAI_MODEL). Returns the parsed JSON object when a response schema is given, else text.
+// Without a key it throws, and each caller already falls back to its rules-based answer.
+async function invokeLLM({ prompt, response_json_schema }) {
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) throw new Error("AI is not configured (OPENAI_API_KEY is missing).");
+  const base = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
+  const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
+
+  const ask = async (responseFormat, content) => {
+    const response = await fetch(`${base}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        messages: [{ role: "user", content }],
+        ...(responseFormat ? { response_format: responseFormat } : {}),
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw Object.assign(new Error(body?.error?.message || `AI request failed (${response.status})`), { status: response.status });
+    return body.choices?.[0]?.message?.content ?? "";
+  };
+
+  if (!response_json_schema) return ask(null, prompt);
+
+  let text;
+  try {
+    text = await ask({ type: "json_schema", json_schema: { name: "result", schema: response_json_schema } }, prompt);
+  } catch (error) {
+    // Some compatible providers only support plain JSON mode.
+    if (error.status !== 400) throw error;
+    text = await ask(
+      { type: "json_object" },
+      `${prompt}\n\nRespond with a single JSON object matching this JSON schema:\n${JSON.stringify(response_json_schema)}`,
+    );
+  }
+  return JSON.parse(text);
+}
+
+const integrations = { Core: { InvokeLLM: invokeLLM } };
+
 export function createClientFromRequest(request) {
   const authorization = request.headers.get("authorization");
   const userHeaders = { Authorization: authorization || `Bearer ${SUPABASE_ANON_KEY}` };
@@ -49,7 +93,8 @@ export function createClientFromRequest(request) {
   const asService = withCache(caller(serviceHeaders));
   return {
     entities: entityClient(asUser),
+    integrations,
     auth: { me: () => asUser("me") },
-    asServiceRole: { entities: entityClient(asService) },
+    asServiceRole: { entities: entityClient(asService), integrations },
   };
 }

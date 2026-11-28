@@ -36,6 +36,9 @@ export const entityClient = (call) =>
         delete: (id) => call("delete", entity, { id }),
         count: (query) => call("count", entity, { query }),
         updateMany: (query, update) => call("updateMany", entity, { query, update }),
+        aggregate: (options) => call("aggregate", entity, options),
+        deleteMany: (query) => call("deleteMany", entity, { query }),
+        bulkCreate: (items) => call("bulkCreate", entity, { items }),
       }),
     },
   );

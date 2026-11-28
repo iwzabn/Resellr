@@ -253,6 +253,37 @@ async function handle(op: string, entity: string, args: any, caller: Caller) {
       `update public.entity_records set data = data || $${params.length}::jsonb, updated_date = now() where ${text} returning id`, params);
     return { updated: rows.length };
   }
+  if (op === "aggregate") {
+    const { text, params } = where("read", args.query ?? {});
+    const group = args.groupBy ? fieldRef(args.groupBy) : null;
+    const avgs: string[] = (args.avg ?? []).map((f: string) => fieldRef(f).name);
+    const groupExpr = group ? (group.isCol ? `"${group.name}"::text` : `(data->>'${group.name}')`) : "null";
+    const avgExprs = avgs.map(
+      (f) => `avg(CASE WHEN jsonb_typeof(data->'${f}') = 'number' THEN (data->>'${f}')::numeric END)::float8 AS "avg_${f}"`,
+    );
+    const cols = [`${groupExpr} AS g`, `count(*)::int AS count`, ...avgExprs].join(", ");
+    const rows = await sql.unsafe(
+      `select ${cols} from public.entity_records where ${text} ${group ? "group by 1" : ""} order by 2 desc limit 1000`, params);
+    return {
+      rows: rows.map((r: any) => ({
+        ...(group ? { [group.name]: r.g } : {}),
+        count: r.count,
+        ...Object.fromEntries(avgs.map((f) => [`avg_${f}`, r[`avg_${f}`]])),
+      })),
+    };
+  }
+  if (op === "deleteMany") {
+    if (!args.query || Object.keys(args.query).length === 0) throw new HttpError(400, "deleteMany needs a query");
+    const { text, params } = where("delete", args.query);
+    const rows = await sql.unsafe(`delete from public.entity_records where ${text} returning id`, params);
+    return { deleted: rows.length };
+  }
+  if (op === "bulkCreate") {
+    const items = Array.isArray(args.items) ? args.items.slice(0, 500) : [];
+    const created: unknown[] = [];
+    for (const data of items) created.push(await handle("create", entity, { data }, caller));
+    return created;
+  }
   throw new HttpError(400, `Unsupported operation ${op}`);
 }
 
