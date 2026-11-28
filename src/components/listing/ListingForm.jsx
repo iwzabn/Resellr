@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { base44 } from "@/api/base44Client";
 import { Loader2, Upload } from "lucide-react";
@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Image } from "@/components/ui/image";
+import { useCategories } from "@/hooks/use-categories";
 import { CONDITION_OPTIONS, DELIVERY_OPTIONS, AU_REGIONS } from "@/lib/format";
 
 const emptyForm = {
@@ -27,15 +28,9 @@ const emptyForm = {
 
 export function ListingForm({ initial, submitLabel, onSubmit, busy, error, limit, usage }) {
   const [form, setForm] = useState({ ...emptyForm, ...(initial || {}) });
-  const [categories, setCategories] = useState([]);
+  // Admin-configured categories, with a built-in list so the picker is never empty.
+  const categories = useCategories();
   const [uploading, setUploading] = useState(false);
-
-  useEffect(() => {
-    base44.entities.Category
-      .filter({ is_active: true }, { sort: "sort_order", limit: 60 })
-      .then((page) => setCategories(page.items || []))
-      .catch(() => setCategories([]));
-  }, []);
 
   const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
 
