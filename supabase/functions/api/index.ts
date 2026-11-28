@@ -222,7 +222,7 @@ async function handle(op: string, entity: string, args: any, caller: Caller) {
   }
   if (op === "create") {
     const data = { ...ENTITIES[entity].defaults, ...clean(args.data) };
-    const createdBy = caller.service ? null : caller.user?.id ?? null;
+    const createdBy = caller.user?.id ?? null;
     if (!caller.service) {
       const r = rule(entity, "create", caller);
       if (r === undefined) throw new HttpError(403, "Forbidden");
@@ -230,7 +230,7 @@ async function handle(op: string, entity: string, args: any, caller: Caller) {
       if (!matches(probe, r)) throw new HttpError(403, "Forbidden");
     }
     const rows = await sql`insert into public.entity_records (entity, data, created_by_id, created_by)
-      values (${entity}, ${sql.json(data)}, ${createdBy}, ${caller.service ? null : caller.user?.email ?? null}) returning *`;
+      values (${entity}, ${sql.json(data)}, ${createdBy}, ${caller.user?.email ?? null}) returning *`;
     return shape(rows[0]);
   }
   if (op === "update" || op === "delete") {
@@ -287,19 +287,21 @@ async function handle(op: string, entity: string, args: any, caller: Caller) {
   throw new HttpError(400, `Unsupported operation ${op}`);
 }
 
+async function userFromToken(token: string | undefined): Promise<User> {
+  if (!token) return null;
+  const { data, error } = await admin.auth.getUser(token);
+  if (error || !data.user) return null;
+  const row = (await sql`select role, full_name from public.app_users where id = ${data.user.id}`)[0];
+  return { id: data.user.id, email: data.user.email ?? null, full_name: row?.full_name ?? null, role: row?.role ?? "user" };
+}
+
 async function callerFrom(req: Request): Promise<Caller> {
   const secret = req.headers.get("x-internal-secret");
-  if (INTERNAL_SECRET && secret && secret === INTERNAL_SECRET) {
-    // The app server may act as a specific signed-in user (rules apply) or as the service (rules bypassed).
-    const bearer = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
-    if (!bearer) return { user: null, service: true };
-  }
   const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
-  if (!token) return { user: null, service: false };
-  const { data, error } = await admin.auth.getUser(token);
-  if (error || !data.user) return { user: null, service: false };
-  const row = (await sql`select role, full_name from public.app_users where id = ${data.user.id}`)[0];
-  const user = { id: data.user.id, email: data.user.email ?? null, full_name: row?.full_name ?? null, role: row?.role ?? "user" };
+  const user = await userFromToken(token);
+  // The app server presents the service-role key: rules are bypassed. If it also forwards the visitor's
+  // session, records it creates belong to that visitor (so they can later edit or delete them).
+  if (INTERNAL_SECRET && secret && secret === INTERNAL_SECRET) return { user, service: true };
   return { user, service: false };
 }
 

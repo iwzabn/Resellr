@@ -86,8 +86,9 @@ export function createClientFromRequest(request) {
   const authorization = request.headers.get("authorization");
   const userHeaders = { Authorization: authorization || `Bearer ${SUPABASE_ANON_KEY}` };
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  // The visitor's session rides along so records the server creates for them are theirs.
   const serviceHeaders = serviceKey
-    ? { Authorization: `Bearer ${SUPABASE_ANON_KEY}`, "x-internal-secret": serviceKey }
+    ? { Authorization: authorization || `Bearer ${SUPABASE_ANON_KEY}`, "x-internal-secret": serviceKey }
     : { Authorization: `Bearer ${SUPABASE_ANON_KEY}` };
   const asUser = caller(userHeaders);
   const asService = withCache(caller(serviceHeaders));
