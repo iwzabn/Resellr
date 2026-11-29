@@ -1,6 +1,7 @@
 import { createFileRoute, Outlet } from "@tanstack/react-router";
 import { SiteHeader } from "@/components/layout/SiteHeader";
 import { MobileTabBar } from "@/components/layout/MobileTabBar";
+import { AssistantWidget } from "@/components/assistant/AssistantWidget";
 import { AuthGateError, requireSignedIn } from "@/components/auth/AuthGate";
 
 export const Route = createFileRoute("/_authed")({
@@ -18,6 +19,7 @@ function AuthedLayout() {
         <Outlet />
       </main>
       <MobileTabBar />
+      <AssistantWidget />
     </div>
   );
 }
