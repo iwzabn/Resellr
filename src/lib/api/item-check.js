@@ -127,7 +127,7 @@ export async function runItemCheck(service, input) {
     .filter({ fingerprint }, { sort: "-created_date", limit: 1 })
     .catch(() => ({ items: [] }));
   const cached = cachedPage.items?.[0];
-  if (cached && Date.now() - new Date(cached.created_date || 0).getTime() < 7 * 24 * 60 * 60 * 1000) {
+  if (cached && cached.model !== "unavailable" && Date.now() - new Date(cached.created_date || 0).getTime() < 7 * 24 * 60 * 60 * 1000) {
     return {
       verdict: cached.verdict,
       reason: cached.reason || "",
@@ -147,7 +147,7 @@ export async function runItemCheck(service, input) {
         "The automatic check could not be completed just now, so only the prohibited-items screening was applied. A moderator may review this listing.",
       issues: [],
       suggestion: "",
-      model: "rules",
+      model: "unavailable",
     };
 
   await service.entities.ItemCheck
@@ -171,6 +171,7 @@ export async function runItemCheck(service, input) {
     issues: result.issues,
     suggestion: result.suggestion,
     cached: false,
+    unavailable: result.model === "unavailable",
   };
 }
 

@@ -181,7 +181,9 @@ export const createListing = createServerFn({ method: "POST" })
     if (check.verdict === "blocked") {
       throw new Error(`This item cannot be published. ${check.reason}`);
     }
-    const held = check.verdict === "needs_review";
+    // An admin's own listing is not held just because the AI could not be reached; the
+    // prohibited-items rules above have still been applied to it.
+    const held = check.verdict === "needs_review" && !(check.unavailable && user.role === "admin");
 
     const profile = profilePage.items?.[0];
     const created = await service.entities.Listing.create({
@@ -270,7 +272,7 @@ export const updateListing = createServerFn({ method: "POST" })
       throw new Error(`This item cannot be published. ${check.reason}`);
     }
 
-    const held = check.verdict === "needs_review";
+    const held = check.verdict === "needs_review" && !(check.unavailable && context.user.role === "admin");
     const wasHeld = listing.status === "pending_review";
     // An edit cannot revive a sold or removed listing, and an unclear edit sends
     // the listing back for review; a clear edit releases one that was held.
