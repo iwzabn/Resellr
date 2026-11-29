@@ -66,18 +66,47 @@ async function invokeLLM({ prompt, response_json_schema }) {
 
   if (!response_json_schema) return ask(null, prompt);
 
-  let text;
-  try {
-    text = await ask({ type: "json_schema", json_schema: { name: "result", schema: response_json_schema } }, prompt);
-  } catch (error) {
-    // Some compatible providers only support plain JSON mode.
-    if (error.status !== 400) throw error;
-    text = await ask(
-      { type: "json_object" },
-      `${prompt}\n\nRespond with a single JSON object matching this JSON schema:\n${JSON.stringify(response_json_schema)}`,
-    );
+  const withSchema = (extra = "") =>
+    `${prompt}${extra}\n\nRespond with a single JSON object matching this JSON schema, and nothing else:\n${JSON.stringify(response_json_schema)}`;
+  const attempts = [
+    () => ask({ type: "json_schema", json_schema: { name: "result", schema: response_json_schema } }, prompt),
+    // Some compatible providers only support plain JSON mode, or no response format at all.
+    () => ask({ type: "json_object" }, withSchema()),
+    () => ask(null, withSchema()),
+  ];
+  let lastError;
+  for (const attempt of attempts) {
+    try {
+      const text = await attempt();
+      const parsed = parseJson(text);
+      if (parsed !== undefined) return parsed;
+      lastError = new Error("AI returned a response that was not valid JSON.");
+    } catch (error) {
+      lastError = error;
+      // Auth, credit and rate-limit failures will not improve with a different format.
+      if ([401, 402, 403, 429].includes(error?.status)) throw error;
+    }
   }
-  return JSON.parse(text);
+  throw lastError;
+}
+
+// Accepts plain JSON, JSON inside a code fence, or JSON surrounded by prose.
+function parseJson(text) {
+  const trimmed = String(text || "").trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const start = trimmed.indexOf("{");
+    const end = trimmed.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(trimmed.slice(start, end + 1));
+      } catch {
+        return undefined;
+      }
+    }
+    return undefined;
+  }
 }
 
 const integrations = { Core: { InvokeLLM: invokeLLM } };
