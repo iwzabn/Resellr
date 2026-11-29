@@ -79,7 +79,7 @@ function toSql(query: any, params: any[]): string {
     const eq = (v: any) => {
       if (v === null || v === undefined) return isCol ? `${ref} IS NULL` : `(${ref} IS NULL OR ${ref} = 'null'::jsonb)`;
       if (isCol) return TS_COLUMNS.has(name) ? `${ref} = ${p(v)}::timestamptz` : `${text} = ${p(String(v))}`;
-      const id = p(JSON.stringify(v));
+      const id = p(v); // raw: the driver encodes it for the jsonb cast (a pre-stringified value is double-encoded)
       // Equality, or membership when the stored field is an array.
       return `(${ref} = ${id}::jsonb OR (jsonb_typeof(${ref}) = 'array' AND ${ref} @> ${id}::jsonb))`;
     };
@@ -257,7 +257,7 @@ async function handle(op: string, entity: string, args: any, caller: Caller) {
       if (!rows[0]) throw new HttpError(404, "Not found");
       return { success: true };
     }
-    params.push(JSON.stringify(stripProtected(entity, clean(args.data), caller)));
+    params.push(stripProtected(entity, clean(args.data), caller));
     const rows = await sql.unsafe(
       `update public.entity_records set data = data || $${params.length}::jsonb, updated_date = now() where ${text} returning *`, params);
     if (!rows[0]) throw new HttpError(404, "Not found");
@@ -265,7 +265,7 @@ async function handle(op: string, entity: string, args: any, caller: Caller) {
   }
   if (op === "updateMany") {
     const { text, params } = where("update", args.query ?? {});
-    params.push(JSON.stringify(stripProtected(entity, clean(args.update?.$set ?? args.update), caller)));
+    params.push(stripProtected(entity, clean(args.update?.$set ?? args.update), caller));
     const rows = await sql.unsafe(
       `update public.entity_records set data = data || $${params.length}::jsonb, updated_date = now() where ${text} returning id`, params);
     return { updated: rows.length };

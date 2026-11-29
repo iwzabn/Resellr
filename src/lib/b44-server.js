@@ -45,8 +45,11 @@ async function invokeLLM({ prompt, response_json_schema }) {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error("AI is not configured (OPENAI_API_KEY is missing).");
   const base = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
-  const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
+  // OPENAI_MODEL may list several models, comma separated: the next is tried if one is unavailable
+  // (free models on aggregators come and go).
+  const models = (process.env.OPENAI_MODEL || "gpt-4o-mini").split(",").map((m) => m.trim()).filter(Boolean);
 
+  const run = async (model) => {
   const ask = async (responseFormat, content) => {
     const response = await fetch(`${base}/chat/completions`, {
       method: "POST",
@@ -84,10 +87,24 @@ async function invokeLLM({ prompt, response_json_schema }) {
     } catch (error) {
       lastError = error;
       // Auth, credit and rate-limit failures will not improve with a different format.
-      if ([401, 402, 403, 429].includes(error?.status)) throw error;
+      if ([401, 402, 403].includes(error?.status)) throw error;
     }
   }
   throw lastError;
+  };
+
+  let failure;
+  for (const model of models) {
+    try {
+      return await run(model);
+    } catch (error) {
+      failure = error;
+      console.error(`[ai] ${model} failed:`, error?.message || error);
+      // A bad key or an empty account fails the same way on every model.
+      if ([401, 402].includes(error?.status)) break;
+    }
+  }
+  throw failure;
 }
 
 // Accepts plain JSON, JSON inside a code fence, or JSON surrounded by prose.
