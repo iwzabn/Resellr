@@ -3,7 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { base44 } from "@/api/base44Client";
 import { toast } from "sonner";
-import { Loader2, Pause, Pencil, Play, RefreshCw, Trash2 } from "lucide-react";
+import { Loader2, Megaphone, Pause, Pencil, Play, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Image } from "@/components/ui/image";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -20,6 +20,8 @@ import {
 import { formatDate, formatPrice } from "@/lib/format";
 import { LISTING_STATUS_LABELS } from "@/lib/listing-status";
 import { setListingStatus } from "@/lib/api/account";
+import { createSponsorCheckout } from "@/lib/api/billing";
+import { SPONSOR_DAYS, SPONSOR_PRICE_CENTS } from "@/lib/sponsorship";
 import { useAuth } from "@/lib/AuthContext";
 
 export const Route = createFileRoute("/_authed/my-listings")({
@@ -38,6 +40,7 @@ const FILTERS = [
 function MyListingsPage() {
   const { user } = useAuth();
   const changeStatus = useServerFn(setListingStatus);
+  const startSponsor = useServerFn(createSponsorCheckout);
   const [listings, setListings] = useState(null);
   const [filter, setFilter] = useState("active");
   const [working, setWorking] = useState(null);
@@ -61,6 +64,23 @@ function MyListingsPage() {
     } catch (err) {
       toast.error(err?.message || "That change could not be saved.");
     } finally {
+      setWorking(null);
+    }
+  };
+
+  useEffect(() => {
+    const result = new URLSearchParams(window.location.search).get("sponsor");
+    if (result === "success") toast.success("Payment received. Your listing will show as sponsored in a moment.");
+    if (result === "cancelled") toast("Sponsorship cancelled. You have not been charged.");
+  }, []);
+
+  const sponsor = async (listing) => {
+    setWorking(listing.id);
+    try {
+      const { url } = await startSponsor({ data: { listing_id: listing.id } });
+      window.location.href = url;
+    } catch (err) {
+      toast.error(err?.message || "Sponsorship could not be started.");
       setWorking(null);
     }
   };
@@ -159,6 +179,14 @@ function MyListingsPage() {
                   <span>{listing.enquiry_count || 0} enquiries</span>
                   <span>·</span>
                   <span>{formatDate(listing.created_date)}</span>
+                  {listing.is_sponsored ? (
+                    <>
+                      <span>·</span>
+                      <span className="text-primary">
+                        Sponsored{listing.sponsored_until ? ` until ${formatDate(listing.sponsored_until)}` : ""}
+                      </span>
+                    </>
+                  ) : null}
                 </p>
                 {listing.status === "pending_review" && listing.moderation_note ? (
                   <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
@@ -170,6 +198,16 @@ function MyListingsPage() {
                 {listing.status === "pending_review" ? (
                   <span className="mono-pill">Awaiting review</span>
                 ) : listing.status === "active" ? (
+                  <>
+                    <Button
+                      size="sm"
+                      onClick={() => sponsor(listing)}
+                      disabled={working === listing.id}
+                      title={`A$${(SPONSOR_PRICE_CENTS / 100).toFixed(2)} for ${SPONSOR_DAYS} days`}
+                    >
+                      <Megaphone className="mr-1 h-3.5 w-3.5" />
+                      {listing.is_sponsored ? "Extend" : "Sponsor"} · A${(SPONSOR_PRICE_CENTS / 100).toFixed(0)}
+                    </Button>
                   <Button
                     size="sm"
                     variant="outline"
@@ -178,6 +216,7 @@ function MyListingsPage() {
                   >
                     <Pause className="mr-1 h-3.5 w-3.5" /> Pause
                   </Button>
+                  </>
                 ) : (
                   <Button
                     size="sm"

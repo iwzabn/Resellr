@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { secrets } from "base44:runtime";
+import { SPONSOR_DAYS, SPONSOR_PRICE_CENTS } from "@/lib/sponsorship";
 
 const STRIPE_API = "https://api.stripe.com/v1";
 const PREMIUM_FALLBACK_PRICE = 9.99;
@@ -81,6 +82,33 @@ const handleEvent = async (service, event, stripeKey) => {
   if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
     // A completed session is not proof of payment; only a paid session grants premium.
     if (object.payment_status !== "paid") return;
+
+    // One-off sponsorship payment: switch the listing's sponsorship on for a fixed period.
+    if (object.metadata?.kind === "sponsorship") {
+      const listingId = object.metadata?.listing_id;
+      const payerId = object.client_reference_id || object.metadata?.user_id;
+      if (!listingId || !payerId) return;
+      if (object.amount_total !== SPONSOR_PRICE_CENTS || object.currency !== "aud") {
+        console.error("[stripe webhook] sponsorship amount mismatch", object.id, object.amount_total, object.currency);
+        return;
+      }
+      const listing = await service.entities.Listing.get(listingId).catch(() => null);
+      if (!listing || listing.seller_id !== payerId) return;
+      if (listing.sponsor_session_id === object.id) return; // already applied (webhook retry)
+      const base = listing.is_sponsored && listing.sponsored_until && new Date(listing.sponsored_until) > new Date()
+        ? new Date(listing.sponsored_until).getTime()
+        : Date.now();
+      await service.entities.Listing.update(listingId, {
+        is_sponsored: true,
+        sponsored_until: new Date(base + SPONSOR_DAYS * 24 * 60 * 60 * 1000).toISOString(),
+        sponsor_session_id: object.id,
+      });
+      await service.entities.AuditLog
+        .create({ action: "listing.sponsored_paid", target_type: "listing", target_id: listingId, detail: object.id })
+        .catch(() => null);
+      return;
+    }
+
     const userId = object.client_reference_id || object.metadata?.user_id;
     if (!userId) return;
     const subscription = object.subscription

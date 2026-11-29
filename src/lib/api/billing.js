@@ -1,7 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { secrets } from "base44:runtime";
+import { z } from "zod";
 import { requireUser } from "@/lib/auth-middleware";
+import { SPONSOR_DAYS, SPONSOR_PRICE_CENTS } from "@/lib/sponsorship";
 
 // Server-owned price: the buyer never supplies an amount, currency or plan. The
 // Stripe price is read from PlatformSetting so it can be changed from the admin
@@ -148,5 +150,49 @@ export const createBillingPortal = createServerFn({ method: "POST" })
       stripeKey,
       new URLSearchParams({ customer: String(subscription.customer), return_url: `${origin}/pricing` }),
     );
+    return { url: session.url };
+  });
+
+
+// ---- Sponsoring a listing (one-off payment) -------------------------------------------------
+
+export const createSponsorCheckout = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(z.object({ listing_id: z.string().min(1).max(80) }))
+  .handler(async ({ data, context }) => {
+    const headers = getRequest().headers;
+    const proto = headers.get("x-forwarded-proto") || "https";
+    const origin = process.env.APP_URL || `${proto}://${headers.get("host")}`;
+    const stripeKey = secrets.get("STRIPE_SECRET_KEY");
+    if (!stripeKey) throw new Error("Payments are not configured yet.");
+
+    const service = context.getBase44().asServiceRole;
+    const listing = await service.entities.Listing.get(data.listing_id).catch(() => null);
+    if (!listing || listing.seller_id !== context.user.id) {
+      throw new Error("You can only sponsor your own listings.");
+    }
+    if (listing.status !== "active") {
+      throw new Error("Only live listings can be sponsored. Wait for approval, or resume the listing first.");
+    }
+
+    const body = new URLSearchParams({
+      mode: "payment",
+      "line_items[0][quantity]": "1",
+      "line_items[0][price_data][currency]": "aud",
+      "line_items[0][price_data][unit_amount]": String(SPONSOR_PRICE_CENTS),
+      "line_items[0][price_data][product_data][name]": `Sponsor listing for ${SPONSOR_DAYS} days`,
+      "line_items[0][price_data][product_data][description]": listing.title.slice(0, 120),
+      success_url: `${origin}/my-listings?sponsor=success`,
+      cancel_url: `${origin}/my-listings?sponsor=cancelled`,
+      client_reference_id: context.user.id,
+      "metadata[kind]": "sponsorship",
+      "metadata[user_id]": context.user.id,
+      "metadata[listing_id]": listing.id,
+      "payment_intent_data[metadata][kind]": "sponsorship",
+      "payment_intent_data[metadata][listing_id]": listing.id,
+    });
+    if (context.user.email) body.set("customer_email", context.user.email);
+
+    const session = await stripeCall("POST", "checkout/sessions", stripeKey, body);
     return { url: session.url };
   });

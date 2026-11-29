@@ -59,7 +59,18 @@ export const getHomeFeed = createServerFn({ method: "GET" }).handler(async ({ co
     { status: "active" },
     { limit: 16, sort: "-created_date" },
   );
-  const pool = [...(sponsored.items || []), ...(recent.items || [])];
+  // Paid sponsorships run for a fixed period; lapse any that have ended. Admin-set sponsorship has no end date.
+  const now = Date.now();
+  const liveSponsored = [];
+  for (const listing of sponsored.items || []) {
+    if (listing.sponsored_until && new Date(listing.sponsored_until).getTime() <= now) {
+      service.entities.Listing.update(listing.id, { is_sponsored: false }).catch(() => null);
+      listing.is_sponsored = false;
+      continue;
+    }
+    liveSponsored.push(listing);
+  }
+  const pool = [...liveSponsored, ...(recent.items || []).map((l) => (l.is_sponsored && l.sponsored_until && new Date(l.sponsored_until).getTime() <= now ? { ...l, is_sponsored: false } : l))];
   const seen = new Set();
   const unique = pool.filter((listing) => {
     if (seen.has(listing.id)) return false;

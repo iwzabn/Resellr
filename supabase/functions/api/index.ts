@@ -181,6 +181,15 @@ async function handleUser(op: string, args: any, caller: Caller) {
   throw new HttpError(400, "Unsupported operation on User");
 }
 
+// Fields only the platform (payments, admins) may change on a record.
+const PROTECTED: Record<string, string[]> = { Listing: ["is_sponsored", "sponsored_until", "sponsor_session_id"] };
+const stripProtected = (entity: string, data: any, caller: Caller) => {
+  if (caller.service || caller.user?.role === "admin") return data;
+  const out = { ...(data ?? {}) };
+  for (const k of PROTECTED[entity] ?? []) delete out[k];
+  return out;
+};
+
 async function handle(op: string, entity: string, args: any, caller: Caller) {
   if (entity === "User") return handleUser(op, args, caller);
   if (!ENTITIES[entity]) throw new HttpError(404, `Unknown entity ${entity}`);
@@ -240,7 +249,7 @@ async function handle(op: string, entity: string, args: any, caller: Caller) {
       if (!rows[0]) throw new HttpError(404, "Not found");
       return { success: true };
     }
-    params.push(JSON.stringify(clean(args.data)));
+    params.push(JSON.stringify(stripProtected(entity, clean(args.data), caller)));
     const rows = await sql.unsafe(
       `update public.entity_records set data = data || $${params.length}::jsonb, updated_date = now() where ${text} returning *`, params);
     if (!rows[0]) throw new HttpError(404, "Not found");
@@ -248,7 +257,7 @@ async function handle(op: string, entity: string, args: any, caller: Caller) {
   }
   if (op === "updateMany") {
     const { text, params } = where("update", args.query ?? {});
-    params.push(JSON.stringify(clean(args.update?.$set ?? args.update)));
+    params.push(JSON.stringify(stripProtected(entity, clean(args.update?.$set ?? args.update), caller)));
     const rows = await sql.unsafe(
       `update public.entity_records set data = data || $${params.length}::jsonb, updated_date = now() where ${text} returning id`, params);
     return { updated: rows.length };
