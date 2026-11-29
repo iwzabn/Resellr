@@ -295,13 +295,30 @@ async function userFromToken(token: string | undefined): Promise<User> {
   return { id: data.user.id, email: data.user.email ?? null, full_name: row?.full_name ?? null, role: row?.role ?? "user" };
 }
 
+const keyCache = new Map<string, boolean>();
+// The secret is a service key if it equals ours, or if it is accepted as an admin key for this project
+// (covers the newer sb_secret_ keys, which differ from the legacy key in the function's environment).
+async function isServiceKey(secret: string): Promise<boolean> {
+  if (INTERNAL_SECRET && secret === INTERNAL_SECRET) return true;
+  const hit = keyCache.get(secret);
+  if (hit !== undefined) return hit;
+  let ok = false;
+  try {
+    const c = createClient(Deno.env.get("SUPABASE_URL")!, secret, { auth: { persistSession: false } });
+    const { error } = await c.auth.admin.listUsers({ page: 1, perPage: 1 });
+    ok = !error;
+  } catch { ok = false; }
+  keyCache.set(secret, ok);
+  return ok;
+}
+
 async function callerFrom(req: Request): Promise<Caller> {
   const secret = req.headers.get("x-internal-secret");
   const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   const user = await userFromToken(token);
   // The app server presents the service-role key: rules are bypassed. If it also forwards the visitor's
   // session, records it creates belong to that visitor (so they can later edit or delete them).
-  if (INTERNAL_SECRET && secret && secret === INTERNAL_SECRET) return { user, service: true };
+  if (secret && (await isServiceKey(secret))) return { user, service: true };
   return { user, service: false };
 }
 
